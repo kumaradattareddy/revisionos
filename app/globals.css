@@ -1,8 +1,29 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f4f4f8;
+  --foreground: #1e1e2d;
+  --surface: #ffffff;
+  --surface-hover: #eef0f6;
+  --border: #dfe2ea;
+  --border-bright: #c8ccd8;
+  --accent: #4f46e5;
+  --accent-hover: #6366f1;
+  --accent-muted: rgba(79, 70, 229, 0.08);
+  --danger: #dc2626;
+  --warning: #b45309;
+  --success: #15803d;
+  --info: #1d4ed8;
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #6b7280;
+  --comment-bg: #fefce8;
+  --comment-border: #fde047;
+  --sidebar-bg: #1e1b4b;
+  --sidebar-text: #c7d2fe;
+  --sidebar-text-muted: #818cf8;
+  --sidebar-border: #312e81;
+  --sidebar-hover: rgba(255,255,255,0.08);
 }
 
 @theme inline {
@@ -12,15 +33,33 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c8ccd8 transparent;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
 }
+
+::selection {
+  background: var(--accent);
+  color: white;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #c8ccd8; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
