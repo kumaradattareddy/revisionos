@@ -14,4 +14,5 @@ export type Comment = {
   risk_weight: number;
   phase?: number;
   assigned_to?: string;
+  notes?: string;
 };

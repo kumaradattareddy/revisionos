@@ -41,11 +41,12 @@ export default function RootLayout({
             <nav className="flex-1 px-3 space-y-1">
               <NavLink href="/dashboard" label="Dashboard" />
               <NavLink href="/checklist" label="Checklist" />
+              <NavLink href="/add" label="+ Add Item" />
             </nav>
             
             <div className="p-4 mx-3 mb-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.05)' }}>
               <p className="text-[11px] font-mono font-medium" style={{ color: 'var(--sidebar-text)' }}>ToG-2025-0068</p>
-              <p className="text-[10px] font-mono mt-0.5" style={{ color: 'var(--sidebar-text-muted)' }}>Due Apr 27, 2026</p>
+              <p className="text-[10px] font-mono mt-0.5" style={{ color: 'var(--sidebar-text-muted)' }}>Due Mar 31, 2026</p>
             </div>
           </aside>
 

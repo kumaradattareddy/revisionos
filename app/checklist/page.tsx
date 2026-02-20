@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { Comment } from "@/lib/types";
 
@@ -31,6 +31,8 @@ const PHASE_INFO = [
   { num: 4, title: "PHASE 4 — CLEANUP", color: "#16a34a", desc: "Grammar, references, highlighted manuscript, response doc" },
 ];
 
+const PRIORITIES = ["HIGH", "MEDIUM", "MINOR"] as const;
+
 export default function ChecklistPage() {
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +42,26 @@ export default function ChecklistPage() {
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [search, setSearch] = useState("");
 
+  // Editable fields for detail drawer
+  const [editAction, setEditAction] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editPriority, setEditPriority] = useState<"HIGH" | "MEDIUM" | "MINOR">("MEDIUM");
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState("");
+
+
+
   useEffect(() => { fetchComments(); }, []);
+
+  // When a comment is selected, populate edit fields
+  useEffect(() => {
+    if (selectedComment) {
+      setEditAction(selectedComment.required_action || "");
+      setEditNotes(selectedComment.notes || "");
+      setEditPriority(selectedComment.priority);
+      setSaveMsg("");
+    }
+  }, [selectedComment]);
 
   async function fetchComments() {
     const { data } = await supabase
@@ -56,6 +77,8 @@ export default function ChecklistPage() {
     await fetch('/api/seed-comments');
     fetchComments();
   }
+
+
 
   async function toggleIntegrated(id: string, current: boolean) {
     setComments(prev => prev.map(c => c.id === id ? { ...c, integrated: !current } : c));
@@ -73,6 +96,70 @@ export default function ChecklistPage() {
     setComments(prev => prev.map(c => c.id === id ? { ...c, assigned_to: value || undefined } : c));
     await supabase.from("comments").update({ assigned_to: value }).eq("id", id);
   }
+
+  // Save editable fields (priority, required_action, notes)
+  const saveDrawerChanges = useCallback(async () => {
+    if (!selectedComment) return;
+    setSaving(true);
+    setSaveMsg("");
+
+    try {
+      const res = await fetch('/api/update-comment', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: selectedComment.id,
+          priority: editPriority,
+          required_action: editAction,
+          notes: editNotes,
+        }),
+      });
+
+      if (res.ok) {
+        const result = await res.json();
+        // Update local state
+        setComments(prev => prev.map(c => c.id === selectedComment.id
+          ? { ...c, priority: editPriority, required_action: editAction, notes: editNotes }
+          : c
+        ));
+        setSelectedComment(prev => prev ? { ...prev, priority: editPriority, required_action: editAction, notes: editNotes } : null);
+        if (result.warning) {
+          setSaveMsg("✓ Saved (notes need DB column)");
+        } else {
+          setSaveMsg("✓ Saved");
+        }
+        setTimeout(() => setSaveMsg(""), 3000);
+      } else {
+        const errResult = await res.json().catch(() => ({}));
+        setSaveMsg(`⚠ ${errResult.error || "Save failed"}`);
+      }
+    } catch {
+      setSaveMsg("⚠ Error saving");
+    } finally {
+      setSaving(false);
+    }
+  }, [selectedComment, editPriority, editAction, editNotes]);
+
+  // Auto-save on priority change
+  const handlePriorityChange = useCallback(async (newPriority: "HIGH" | "MEDIUM" | "MINOR") => {
+    if (!selectedComment) return;
+    setEditPriority(newPriority);
+
+    // Immediately update
+    try {
+      await fetch('/api/update-comment', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: selectedComment.id, priority: newPriority }),
+      });
+      setComments(prev => prev.map(c => c.id === selectedComment.id ? { ...c, priority: newPriority } : c));
+      setSelectedComment(prev => prev ? { ...prev, priority: newPriority } : null);
+      setSaveMsg("✓ Priority updated");
+      setTimeout(() => setSaveMsg(""), 2000);
+    } catch {
+      setSaveMsg("⚠ Error updating priority");
+    }
+  }, [selectedComment]);
 
   // Apply filters + search
   const filtered = comments.filter(c => {
@@ -111,12 +198,6 @@ export default function ChecklistPage() {
   const kumarCount = comments.filter(c => c.assigned_to === "Kumar").length;
   const nageshCount = comments.filter(c => c.assigned_to === "Nagesh").length;
   const unassignedCount = comments.filter(c => !c.assigned_to).length;
-
-  // Conflict detection
-  const duplicateAssignments = comments.filter((c, _, arr) => {
-    if (!c.assigned_to) return false;
-    return arr.some(other => other.id !== c.id && other.code === c.code && other.assigned_to && other.assigned_to !== c.assigned_to);
-  });
 
   // --- Assignee chip ---
   const AssigneeChip = ({ person }: { person?: string }) => {
@@ -171,6 +252,7 @@ export default function ChecklistPage() {
               >
                 <option>Not Started</option>
                 <option>Writing</option>
+                <option>Experimenting</option>
                 <option>Review</option>
                 <option>Done</option>
               </select>
@@ -179,6 +261,11 @@ export default function ChecklistPage() {
           <div className="text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
             {comment.required_action}
           </div>
+          {comment.notes && (
+            <div className="mt-2 text-xs italic" style={{ color: 'var(--text-muted)' }}>
+              📝 {comment.notes.length > 80 ? comment.notes.substring(0, 80) + "..." : comment.notes}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -203,74 +290,10 @@ export default function ChecklistPage() {
     </div>
   );
 
-  // --- Detail Drawer ---
-  const DetailDrawer = () => {
-    if (!selectedComment) return null;
-    return (
-      <>
-        <div className="fixed inset-0 z-40" style={{ background: 'rgba(0,0,0,0.3)' }} onClick={() => setSelectedComment(null)} />
-        <div className="fixed top-0 right-0 h-full w-[500px] p-8 overflow-y-auto z-50 shadow-2xl" style={{ background: 'var(--surface)', borderLeft: '1px solid var(--border)' }}>
-          <button onClick={() => setSelectedComment(null)} className="mb-6 text-xs font-medium px-3 py-1.5 rounded-md" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>← Close</button>
-          
-          <div className="flex items-center gap-3 mb-5">
-            <h2 className="text-xl font-bold" style={{ color: 'var(--accent)' }}>{selectedComment.code}</h2>
-            <span className={`text-[10px] px-2 py-1 rounded font-bold ${
-              selectedComment.priority === 'HIGH' ? 'bg-red-500/15 text-red-600' :
-              selectedComment.priority === 'MEDIUM' ? 'bg-amber-500/15 text-amber-600' :
-              'bg-blue-500/15 text-blue-600'
-            }`}>{selectedComment.priority}</span>
-          </div>
-
-          <div className="mb-5 text-sm space-y-1" style={{ color: 'var(--text-muted)' }}>
-            <p>Reviewer: <span style={{ color: 'var(--text-primary)' }}>{selectedComment.reviewer}</span></p>
-            <p>Section: <span style={{ color: 'var(--text-primary)' }}>{selectedComment.section}</span></p>
-            <p>Phase: <span style={{ color: 'var(--text-primary)' }}>Phase {getPhase(selectedComment.code)}</span></p>
-          </div>
-
-          <div className="mb-6 p-4 rounded-lg" style={{ background: 'var(--comment-bg)', border: '1px solid var(--comment-border)' }}>
-            <h3 className="text-xs font-bold uppercase tracking-widest mb-3" style={{ color: 'var(--accent)' }}>Reviewer Comment</h3>
-            <p className="text-sm whitespace-pre-wrap leading-relaxed font-medium" style={{ color: 'var(--text-primary)' }}>
-              &ldquo;{selectedComment.exact_comment}&rdquo;
-            </p>
-          </div>
-
-          <div className="mb-6">
-            <h3 className="text-xs font-bold uppercase tracking-widest mb-3" style={{ color: 'var(--accent)' }}>Required Action</h3>
-            <p className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-primary)' }}>{selectedComment.required_action}</p>
-          </div>
-
-          {/* Assignment + Status controls */}
-          <div className="space-y-4 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
-            <div className="flex items-center gap-4">
-              <label className="text-xs font-bold uppercase tracking-wider w-20" style={{ color: 'var(--text-muted)' }}>Assign to</label>
-              <select
-                value={selectedComment.assigned_to || ""}
-                onChange={(e) => { assignTo(selectedComment.id, e.target.value); setSelectedComment({ ...selectedComment, assigned_to: e.target.value || undefined }); }}
-                className="text-sm px-3 py-1.5 rounded-md focus:outline-none flex-1"
-                style={{ background: 'var(--background)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
-              >
-                <option value="">Unassigned</option>
-                {TEAM.map(p => <option key={p} value={p}>{p}</option>)}
-              </select>
-            </div>
-            <div className="flex items-center gap-4">
-              <label className="text-xs font-bold uppercase tracking-wider w-20" style={{ color: 'var(--text-muted)' }}>Status</label>
-              <select
-                value={selectedComment.status || "Not Started"}
-                onChange={(e) => { updateStatus(selectedComment.id, e.target.value); setSelectedComment({ ...selectedComment, status: e.target.value }); }}
-                className="text-sm px-3 py-1.5 rounded-md focus:outline-none flex-1"
-                style={{ background: 'var(--background)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
-              >
-                <option>Not Started</option>
-                <option>Writing</option>
-                <option>Review</option>
-                <option>Done</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      </>
-    );
+  const priorityColors: Record<string, string> = {
+    HIGH: '#dc2626',
+    MEDIUM: '#d97706',
+    MINOR: '#2563eb',
   };
 
   // --- Loading / Empty ---
@@ -288,7 +311,146 @@ export default function ChecklistPage() {
 
   return (
     <div className="p-10 max-w-7xl mx-auto">
-      <DetailDrawer />
+      {/* Inline Detail Drawer (not a component to prevent remount/focus-loss) */}
+      {selectedComment && (
+        <>
+          <div className="fixed inset-0 z-40" style={{ background: 'rgba(0,0,0,0.3)' }} onClick={() => setSelectedComment(null)} />
+          <div className="fixed top-0 right-0 h-full w-[520px] p-8 overflow-y-auto z-50 shadow-2xl" style={{ background: 'var(--surface)', borderLeft: '1px solid var(--border)' }}>
+            <button onClick={() => setSelectedComment(null)} className="mb-6 text-xs font-medium px-3 py-1.5 rounded-md" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>← Close</button>
+            
+            {/* Header with code + priority selector */}
+            <div className="flex items-center gap-3 mb-5">
+              <h2 className="text-xl font-bold" style={{ color: 'var(--accent)' }}>{selectedComment.code}</h2>
+              {/* Priority Dropdown */}
+              <select
+                value={editPriority}
+                onChange={(e) => handlePriorityChange(e.target.value as "HIGH" | "MEDIUM" | "MINOR")}
+                className="text-[11px] px-3 py-1.5 rounded-md font-bold focus:outline-none cursor-pointer"
+                style={{ 
+                  background: `${priorityColors[editPriority]}15`,
+                  color: priorityColors[editPriority],
+                  border: `1.5px solid ${priorityColors[editPriority]}40`,
+                }}
+              >
+                {PRIORITIES.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="mb-5 text-sm space-y-1" style={{ color: 'var(--text-muted)' }}>
+              <p>Reviewer: <span style={{ color: 'var(--text-primary)' }}>{selectedComment.reviewer}</span></p>
+              <p>Section: <span style={{ color: 'var(--text-primary)' }}>{selectedComment.section}</span></p>
+              <p>Phase: <span style={{ color: 'var(--text-primary)' }}>Phase {getPhase(selectedComment.code)}</span></p>
+            </div>
+
+            {/* Reviewer Comment (read-only) */}
+            <div className="mb-6 p-4 rounded-lg" style={{ background: 'var(--comment-bg)', border: '1px solid var(--comment-border)' }}>
+              <h3 className="text-xs font-bold uppercase tracking-widest mb-3" style={{ color: 'var(--accent)' }}>Reviewer Comment</h3>
+              <p className="text-sm whitespace-pre-wrap leading-relaxed font-medium" style={{ color: 'var(--text-primary)' }}>
+                &ldquo;{selectedComment.exact_comment}&rdquo;
+              </p>
+            </div>
+
+            {/* Required Action - EDITABLE */}
+            <div className="mb-6">
+              <h3 className="text-xs font-bold uppercase tracking-widest mb-3 flex items-center gap-2" style={{ color: 'var(--accent)' }}>
+                Required Action
+                <span className="text-[9px] font-normal px-1.5 py-0.5 rounded" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>editable</span>
+              </h3>
+              <textarea
+                value={editAction}
+                onChange={(e) => setEditAction(e.target.value)}
+                rows={6}
+                className="w-full text-sm leading-relaxed p-3 rounded-lg focus:outline-none resize-y"
+                style={{ 
+                  background: 'var(--background)', 
+                  color: 'var(--text-primary)', 
+                  border: '1px solid var(--border)',
+                }}
+                placeholder="Describe the required action..."
+              />
+            </div>
+
+            {/* Notes - EDITABLE */}
+            <div className="mb-6">
+              <h3 className="text-xs font-bold uppercase tracking-widest mb-3 flex items-center gap-2" style={{ color: '#16a34a' }}>
+                📝 Notes
+                <span className="text-[9px] font-normal px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#16a34a' }}>personal</span>
+              </h3>
+              <textarea
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                rows={4}
+                className="w-full text-sm leading-relaxed p-3 rounded-lg focus:outline-none resize-y"
+                style={{ 
+                  background: '#f0fdf4', 
+                  color: 'var(--text-primary)', 
+                  border: '1px solid #bbf7d0',
+                }}
+                placeholder="Add your personal notes, ideas, references..."
+              />
+            </div>
+
+            {/* Save button */}
+            <div className="flex items-center gap-3 mb-6">
+              <button
+                onClick={saveDrawerChanges}
+                disabled={saving}
+                className="px-5 py-2.5 rounded-lg text-sm font-semibold transition-all"
+                style={{ 
+                  background: saving ? 'var(--border)' : 'var(--accent)', 
+                  color: 'white',
+                  opacity: saving ? 0.6 : 1,
+                }}
+              >
+                {saving ? "Saving..." : "💾 Save Changes"}
+              </button>
+              {saveMsg && (
+                <span className="text-xs font-medium" style={{ color: saveMsg.includes("✓") ? '#16a34a' : 'var(--danger)' }}>
+                  {saveMsg}
+                </span>
+              )}
+            </div>
+
+            {/* Divider */}
+            <div style={{ borderTop: '1px solid var(--border)' }} className="pt-4"></div>
+
+            {/* Assignment + Status controls */}
+            <div className="space-y-4">
+              <div className="flex items-center gap-4">
+                <label className="text-xs font-bold uppercase tracking-wider w-20" style={{ color: 'var(--text-muted)' }}>Assign to</label>
+                <select
+                  value={selectedComment.assigned_to || ""}
+                  onChange={(e) => { assignTo(selectedComment.id, e.target.value); setSelectedComment({ ...selectedComment, assigned_to: e.target.value || undefined }); }}
+                  className="text-sm px-3 py-1.5 rounded-md focus:outline-none flex-1"
+                  style={{ background: 'var(--background)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                >
+                  <option value="">Unassigned</option>
+                  {TEAM.map(p => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </div>
+              <div className="flex items-center gap-4">
+                <label className="text-xs font-bold uppercase tracking-wider w-20" style={{ color: 'var(--text-muted)' }}>Status</label>
+                <select
+                  value={selectedComment.status || "Not Started"}
+                  onChange={(e) => { updateStatus(selectedComment.id, e.target.value); setSelectedComment({ ...selectedComment, status: e.target.value }); }}
+                  className="text-sm px-3 py-1.5 rounded-md focus:outline-none flex-1"
+                  style={{ background: 'var(--background)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                >
+                  <option>Not Started</option>
+                  <option>Writing</option>
+                  <option>Experimenting</option>
+                  <option>Review</option>
+                  <option>Done</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+
 
       {/* Header */}
       <div className="mb-8 pb-6" style={{ borderBottom: '2px solid var(--border-bright)' }}>
@@ -296,13 +458,13 @@ export default function ChecklistPage() {
           <div>
             <p className="text-[11px] uppercase tracking-[0.2em] mb-3" style={{ color: 'var(--accent)' }}>Reviewer Feedback — Full Breakdown & Action Plan</p>
             <h1 className="text-xl font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Manuscript ToG-2025-0068</h1>
-            <p className="text-sm italic" style={{ color: 'var(--text-secondary)' }}>"Vision Based Mouse-Pointer Control: A Real-Time Object Detection Framework for Game Automation"</p>
+            <p className="text-sm italic" style={{ color: 'var(--text-secondary)' }}>&quot;Vision Based Mouse-Pointer Control: A Real-Time Object Detection Framework for Game Automation&quot;</p>
           </div>
           <div className="text-right hidden md:block">
             <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>IEEE Transactions on Games</p>
             <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Revision Cycle 1</p>
-            <p className="text-lg font-bold mt-2" style={{ color: Math.ceil((new Date('2026-04-27').getTime() - Date.now()) / 86400000) < 30 ? 'var(--danger)' : 'var(--warning)' }}>
-              {Math.max(0, Math.ceil((new Date('2026-04-27').getTime() - Date.now()) / 86400000))} days left
+            <p className="text-lg font-bold mt-2" style={{ color: Math.ceil((new Date('2026-03-31').getTime() - Date.now()) / 86400000) < 30 ? 'var(--danger)' : 'var(--warning)' }}>
+              {Math.max(0, Math.ceil((new Date('2026-03-31').getTime() - Date.now()) / 86400000))} days left
             </p>
           </div>
         </div>
@@ -344,6 +506,7 @@ export default function ChecklistPage() {
           <FilterPill label="All Status" active={filterStatus === "ALL"} onClick={() => setFilterStatus("ALL")} />
           <FilterPill label="Not Started" active={filterStatus === "Not Started"} onClick={() => setFilterStatus("Not Started")} />
           <FilterPill label="Writing" active={filterStatus === "Writing"} onClick={() => setFilterStatus("Writing")} color="#d97706" />
+          <FilterPill label="Experimenting" active={filterStatus === "Experimenting"} onClick={() => setFilterStatus("Experimenting")} color="#ea580c" />
           <FilterPill label="Review" active={filterStatus === "Review"} onClick={() => setFilterStatus("Review")} color="#2563eb" />
           <FilterPill label="Done" active={filterStatus === "Done"} onClick={() => setFilterStatus("Done")} color="#16a34a" />
         </div>
